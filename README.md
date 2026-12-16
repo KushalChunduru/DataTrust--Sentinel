@@ -140,15 +140,6 @@ src/
 | Icons | Lucide React |
 | Routing | React Router v7 |
 
-## Design System
-
-| Token | Value |
-|-------|-------|
-| Primary | `#E4002B` |
-| Charcoal | `#333333` |
-| Success / Warning / Error | `#00875A` / `#FFAB00` / `#DE350B` |
-| Border Radius | 6px (cards) · 4px (inputs) |
-| Typography | system-ui, -apple-system, "Segoe UI", sans-serif |
 
 ## Mock Data
 
@@ -162,13 +153,7 @@ The prototype includes a comprehensive mock data layer for demonstration:
 - **14 classification results** with PII types and regulatory mappings
 - **60 audit log entries** for compliance demonstration
 
-## Team
 
-| Name | Role |
-|------|------|
-| **Kushal Krishna Chunduru** | Developer |
-| **Aricia Dubey** | Developer |
-| **Dhanshri Deshpande** | Developer |
 
 > TY IT-B, VIT Pune — Industry Project with Fujitsu
 
