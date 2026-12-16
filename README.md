@@ -155,7 +155,7 @@ The prototype includes a comprehensive mock data layer for demonstration:
 
 
 
-> TY IT-B, VIT Pune — Industry Project with Fujitsu
+
 
 ## License
 
