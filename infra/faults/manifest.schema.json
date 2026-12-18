@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fault Injection Manifest Entry",
+  "type": "object",
+  "required": ["fault_id", "run_id", "target", "asset", "injected_at", "type", "parameters", "expected_pillar", "expected_signal"],
+  "properties": {
+    "fault_id": {"type": "string", "pattern": "^F([0-9]+|5[abc])$"},
+    "run_id": {"type": "string", "format": "uuid"},
+    "target": {"type": "string", "enum": ["postgres-src", "mysql-src", "minio"]},
+    "asset": {"type": "string"},
+    "columns": {"type": "array", "items": {"type": "string"}},
+    "injected_at": {"type": "string", "format": "date-time"},
+    "effective_from": {"type": "string"},
+    "type": {"type": "string", "enum": ["null_spike", "volume_drop", "duplicate_burst", "freshness_breach", "schema_drop_column", "schema_rename_column", "schema_type_change", "distribution_drift", "category_shift", "referential_integrity_break", "pii_leak", "upstream_propagation"]},
+    "parameters": {"type": "object"},
+    "expected_pillar": {"type": "string", "enum": ["completeness", "volume", "uniqueness", "freshness", "schema", "distribution", "consistency", "privacy", "lineage"]},
+    "expected_signal": {"type": "string"},
+    "expected_root_cause_asset": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}
