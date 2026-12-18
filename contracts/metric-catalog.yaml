@@ -1,0 +1,206 @@
+# DataTrust Sentinel — Metric Catalog v1.0
+#
+# Frozen contract. Each metric is the single source of truth for its
+# name, pillar assignment, and computation semantics.
+#
+# Pillars (P1 — five observability pillars):
+#   freshness, volume, schema, distribution, lineage
+#
+# ODCS v3.x library names are referenced where applicable (P5).
+
+metrics:
+
+  # ── ODCS Library Metrics ─────────────────────────────────────────
+
+  - name: row_count
+    display_name: Row Count
+    unit: rows
+    pillar: volume
+    level: table
+    exact_or_approx: exact
+    odcs_name: rowCount
+    description: >
+      Total number of rows in the asset. Used for volume monitoring
+      and anomaly detection on ingestion size.
+
+  - name: null_values
+    display_name: Null Values
+    unit: count
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: nullValues
+    description: >
+      Count of NULL values in the column. Maps to ODCS nullValues.
+
+  - name: missing_values
+    display_name: Missing Values
+    unit: count
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: missingValues
+    description: >
+      Count of missing values (NULL + empty string + whitespace-only)
+      in the column. Superset of null_values.
+
+  - name: invalid_values
+    display_name: Invalid Values
+    unit: count
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: invalidValues
+    description: >
+      Count of values that do not conform to the column's declared
+      type or format constraints.
+
+  - name: duplicate_values
+    display_name: Duplicate Values
+    unit: count
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: duplicateValues
+    description: >
+      Count of non-unique values in the column where uniqueness
+      is expected.
+
+  # ── Custom Metrics ───────────────────────────────────────────────
+
+  - name: freshness_lag_s
+    display_name: Freshness Lag
+    unit: seconds
+    pillar: freshness
+    level: table
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Wall-clock seconds since the most recent record was written
+      to the asset. Computed as now() minus the max value of the
+      watermark column. Core freshness SLO metric.
+
+  - name: distinct_approx
+    display_name: Approximate Distinct Count
+    unit: count
+    pillar: distribution
+    level: column
+    exact_or_approx: approx
+    odcs_name: null
+    description: >
+      Approximate number of distinct values using HyperLogLog
+      (Apache DataSketches HLL). P3 — approximate with sketches.
+
+  - name: quantiles_kll
+    display_name: Quantiles (KLL Sketch)
+    unit: value
+    pillar: distribution
+    level: column
+    exact_or_approx: approx
+    odcs_name: null
+    description: >
+      Approximate quantile distribution [p25, p50, p75, p90, p95, p99]
+      computed via KLL sketch (Apache DataSketches). P3 — approximate
+      with sketches.
+
+  - name: top_k
+    display_name: Top-K Frequent Items
+    unit: items
+    pillar: distribution
+    level: column
+    exact_or_approx: approx
+    odcs_name: null
+    description: >
+      Most frequent values and their approximate counts using the
+      Frequent Items sketch (Apache DataSketches). P3 — approximate
+      with sketches.
+
+  - name: mean
+    display_name: Mean
+    unit: value
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Arithmetic mean of numeric column values. Used as a baseline
+      for statistical anomaly detection.
+
+  - name: stddev
+    display_name: Standard Deviation
+    unit: value
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Population standard deviation of numeric column values.
+      Used with mean for sigma-based anomaly thresholds (P9).
+
+  - name: min
+    display_name: Minimum
+    unit: value
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Minimum value in the column. Tracked over time for
+      range drift detection.
+
+  - name: max
+    display_name: Maximum
+    unit: value
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Maximum value in the column. Tracked over time for
+      range drift detection.
+
+  - name: schema_hash
+    display_name: Schema Hash
+    unit: hash
+    pillar: schema
+    level: table
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      SHA-256 hash of the sorted column definitions (name + type).
+      A change in this value signals a schema drift event.
+
+  - name: psi
+    display_name: Population Stability Index
+    unit: score
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Population Stability Index measuring distribution shift between
+      a reference and current period. PSI < 0.1 = stable, 0.1–0.2 =
+      moderate shift, > 0.2 = significant drift.
+
+  - name: ks_stat
+    display_name: Kolmogorov-Smirnov Statistic
+    unit: score
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Two-sample KS test statistic comparing current vs. reference
+      distribution. Values closer to 1 indicate greater divergence.
+
+  - name: js_distance
+    display_name: Jensen-Shannon Distance
+    unit: score
+    pillar: distribution
+    level: column
+    exact_or_approx: exact
+    odcs_name: null
+    description: >
+      Jensen-Shannon distance (square root of JS divergence) between
+      current and reference distributions. Bounded [0, 1], symmetric.
+      Used for drift detection alongside PSI and KS.
