@@ -6,13 +6,15 @@ All changes to frozen contracts must be documented here before implementation.
 
 ```
 ### CR-NNN: Title
+- **ID:** CR-NNN
+- **Requested by:** Prompt ID (e.g. 4.3)
 - **Date:** YYYY-MM-DD
-- **Requestor:** Name
-- **Contract:** filename
+- **Contract:** filename (e.g. openapi.yaml)
 - **Change:** Description of the change
-- **Rationale:** Why the change is needed
+- **Reason:** Why the change is needed
 - **Impact:** Which prompts/sessions are affected
-- **Status:** Proposed / Approved / Rejected
+- **Status:** Proposed / Accepted / Rejected
+- **Version:** (new version if accepted, e.g. 1.1)
 ```
 
 ---
