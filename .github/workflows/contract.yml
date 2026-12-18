@@ -1,0 +1,48 @@
+name: Contract Validation
+
+on:
+  push:
+    branches: ["s2/*", "feature/*"]
+  pull_request:
+    branches: ["s2/*", "feature/*", "main"]
+
+concurrency:
+  group: contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  openapi-validate:
+    name: Validate OpenAPI spec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install validator
+        run: pip install openapi-spec-validator
+
+      - name: Validate contracts/openapi.yaml
+        run: python -m openapi_spec_validator contracts/openapi.yaml
+
+  schemathesis:
+    # Activated once 4.3 API is live
+    if: false
+    name: API fuzz testing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install schemathesis
+        run: pip install schemathesis
+
+      - name: Fuzz-test API against OpenAPI spec
+        run: st run contracts/openapi.yaml --base-url http://localhost:8000
