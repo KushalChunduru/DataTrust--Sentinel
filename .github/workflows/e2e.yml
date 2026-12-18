@@ -39,7 +39,7 @@ jobs:
           cache: pip
 
       - name: Install backend
-        run: pip install -e ".[dev]"
+        run: pip install -e "./backend[dev]"
 
       - name: Run E2E tests
         working-directory: frontend

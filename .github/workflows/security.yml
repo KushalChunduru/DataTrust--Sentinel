@@ -28,7 +28,7 @@ jobs:
         run: pip install pip-audit
 
       - name: Install project deps
-        run: pip install -e "."
+        run: pip install -e "./backend"
 
       - name: Python dependency audit
         run: pip-audit
@@ -72,7 +72,7 @@ jobs:
           cache: pip
 
       - name: Install test dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e "./backend[dev]"
 
       - name: Run PII leak tests
         run: pytest tests/security/ -v --tb=short

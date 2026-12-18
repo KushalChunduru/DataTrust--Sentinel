@@ -23,7 +23,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e "./backend[dev]"
 
       - name: Run unit tests
         run: pytest tests/unit/ -v --tb=short --cov=backend --cov-report=xml:coverage-unit.xml
@@ -62,7 +62,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e "./backend[dev]"
 
       - name: Run integration tests
         run: pytest tests/integration/ -v --tb=short --cov=backend --cov-report=xml:coverage-integration.xml
