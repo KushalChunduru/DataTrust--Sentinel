@@ -4,15 +4,15 @@
 
 - **Integration branch:** `feature/stage2-mvp`
 - **Contracts:** v1.0 (tag `contracts-v1.0`)
-- **Completed:** 4.1 (Audit, ADRs, Frozen Contracts, Scaffold)
-- **Next wave:** Wave 2 → 4.2 (DevOps & Test Data), 4.3 (Backend Core & Security), 4.4 (Connectors)
+- **Completed:** 4.1 (Audit, ADRs, Frozen Contracts, Scaffold), 4.2 (DevOps, Synthetic Data, Fault Injection, CI)
+- **Next wave:** Wave 2 (remaining) → 4.3 (Backend Core & Security), 4.4 (Connectors)
 
 ## Wave Plan
 
 | Wave | Prompts | Focus |
 |------|---------|-------|
 | Wave 1 | 4.1 | Audit, contracts, scaffold (DONE) |
-| Wave 2 | 4.2, 4.3, 4.4 | DevOps, backend core, connectors |
+| Wave 2 | 4.2, 4.3, 4.4 | DevOps (DONE), backend core, connectors |
 | Wave 3 | 4.5, 4.8 | Rule engine, LLM explainer |
 | Wave 4 | 4.6, 4.7 | Monitors/ops, anomaly detection |
 | Wave 5 | 4.9, 4.10 | Privacy/classification, lineage |
@@ -97,3 +97,83 @@
 | Scaffold | repo root | **PASS** — All 10 dirs exist; config files present |
 | Alembic migration | `backend/alembic/` | **N/A** — Week 1 deliverable, not 4.1 scope |
 | pre-commit | `.pre-commit-config.yaml` | **PASS** — Config exists (ruff, mypy, standard hooks) |
+
+### 4.2 — Synthetic Data, Fault Injection, DevOps & CI (DONE, 2026-12-18)
+
+**Branch:** `s2/4.2-devops-data`
+
+**Built:**
+
+1. **Synthetic Enterprise Dataset** (`infra/datagen/`):
+   - 12-table Indian retail/banking dataset (branches, customers, accounts, products, suppliers, employees, orders, order_items, payments, transactions, shipments, audit_log)
+   - Deterministic generation with configurable seed (default 42)
+   - 4 scale tiers: 100k, 1m, 10m, 50m
+   - Indian PII generators with valid checksums: Aadhaar (Verhoeff), PAN, GSTIN (check digit), IFSC, mobile, UPI, card numbers (Luhn)
+   - 5 output targets: CSV, JSONL, Parquet (Hive-partitioned), PostgreSQL (COPY bulk load), MySQL (LOAD DATA)
+   - Chunked generation (50k rows/chunk) for memory efficiency
+   - PII canary set (first 50 customers, SHA-256 hashes in `canaries.sha256`)
+   - Ground truth sensitivity labels (`ground_truth_labels.csv`) for all columns
+   - Mermaid ERD in README
+   - CLI: `python -m datagen generate --scale 100k --seed 42 --target postgres`
+
+2. **Labeled Fault Injector** (`infra/faults/`):
+   - 10 fault scenarios (F1–F10), F5 split into 3 sub-variants (a/b/c):
+     - F1: Null spike (~35% nulls in key column)
+     - F2: Volume drop (~60% rows deleted for a partition)
+     - F3: Duplicate burst (~5-10% duplicated rows)
+     - F4: Freshness breach (missing partition)
+     - F5a: Schema — dropped column
+     - F5b: Schema — renamed column
+     - F5c: Schema — type change (INT→TEXT)
+     - F6: Distribution drift (gradual shift over N days)
+     - F7: Category shift (new unseen category dominates)
+     - F8: Referential integrity break (orphan FK rows)
+     - F9: PII leak (Aadhaar leaked into Public column)
+     - F10: Upstream propagation (corrupted upstream → incorrect downstream totals)
+   - JSON Schema manifest validation for every injection
+   - Idempotent: skips if already injected on same target/asset
+   - Reset command: drops all tables and clears manifests
+   - History generation: seeds N days of clean baseline data
+   - CLI: `python -m faults inject --fault F1 --target postgres-src --asset orders`
+
+3. **Docker Compose** (`infra/docker-compose.yml`):
+   - 4 profiles: core (always), sources, observability, auth
+   - Core: metadata-postgres, redis, api (stub), worker (stub), beat (stub), mlflow, minio, minio-init, mailhog, frontend (stub)
+   - Sources: postgres-src (with read-only user init script), mysql-src
+   - Observability: otel-collector, prometheus, grafana (with provisioned dashboards/datasources)
+   - Auth: keycloak (with realm import)
+   - All services have healthchecks and deploy resource limits
+
+4. **Makefile** (111 lines):
+   - Targets: up, up-full, down, reset, seed, inject, history, demo, test, test-unit, test-integration, bench, eval, lint, fmt, logs, ps, help
+
+5. **CI/CD** (`.github/workflows/`):
+   - `lint.yml`: ruff + mypy (Python), eslint + tsc (frontend)
+   - `test.yml`: unit + integration (Testcontainers) with coverage
+   - `contract.yml`: OpenAPI validation (schemathesis skipped until 4.3)
+   - `e2e.yml`: Playwright placeholder (skipped until 4.11)
+   - `security.yml`: pip-audit, npm audit, gitleaks, PII leak test (skipped until 4.8)
+
+6. **Tests**:
+   - 42 unit tests (all pass): Aadhaar/PAN/GSTIN/Luhn/IFSC checksums, determinism, fault manifest validation
+   - Integration tests: datagen load (Testcontainers PostgreSQL), fault injection detection and reset
+
+**Key files:**
+
+| File | Purpose |
+|------|---------|
+| `infra/datagen/generator.py` | Core DataGenerator with 12 table generators |
+| `infra/datagen/indian_pii.py` | Indian PII generators (Verhoeff, Luhn, GSTIN) |
+| `infra/datagen/loaders.py` | 5 target loaders (CSV/JSON/Parquet/PG/MySQL) |
+| `infra/datagen/schema.py` | Table definitions with sensitivity labels |
+| `infra/datagen/validators.py` | Checksum validation functions |
+| `infra/faults/injector.py` | Fault injection logic (F1–F10) |
+| `infra/faults/manifest.schema.json` | JSON Schema for manifest entries |
+| `infra/docker-compose.yml` | Full compose with 4 profiles |
+| `Makefile` | Developer workflow automation |
+
+**What the next sessions need:**
+- 4.3 (Backend): `make up` starts core services; datagen seeds test data via `make seed`
+- 4.4 (Connectors): postgres-src and mysql-src are ready with read-only users; datagen populates them
+- 4.8 (LLM/Privacy): canary hashes in `canaries.sha256`; ground truth labels in `ground_truth_labels.csv`
+- 4.9 (Privacy): sensitivity labels in schema.py map every column to Public/Internal/Confidential/Restricted
