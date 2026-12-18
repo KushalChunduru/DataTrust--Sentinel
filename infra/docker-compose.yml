@@ -1,73 +1,383 @@
-version: "3.9"
+x-common-env: &common-env
+  DATABASE_URL: postgresql+psycopg://${METADATA_DB_USER:-datatrust}:${METADATA_DB_PASSWORD:-datatrust_dev}@metadata-postgres:5432/${METADATA_DB_NAME:-datatrust}
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production}
+  MLFLOW_TRACKING_URI: http://mlflow:5000
 
 services:
-  postgres:
+  # ---------------------------------------------------------------------------
+  # Core profile (default) — always started
+  # ---------------------------------------------------------------------------
+
+  metadata-postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: datatrust
-      POSTGRES_USER: datatrust
-      POSTGRES_PASSWORD: datatrust_dev
+      POSTGRES_DB: ${METADATA_DB_NAME:-datatrust}
+      POSTGRES_USER: ${METADATA_DB_USER:-datatrust}
+      POSTGRES_PASSWORD: ${METADATA_DB_PASSWORD:-datatrust_dev}
     ports:
-      - "5432:5432"
+      - "${METADATA_DB_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - metadata-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U datatrust"]
+      test: ["CMD-SHELL", "pg_isready -U ${METADATA_DB_USER:-datatrust}"]
       interval: 5s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 128M
 
   api:
     build:
       context: ../backend
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://datatrust:datatrust_dev@postgres:5432/datatrust
-      REDIS_URL: redis://redis:6379/0
-      SECRET_KEY: dev-secret-key-change-in-production
+      <<: *common-env
     depends_on:
-      postgres:
+      metadata-postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   worker:
     build:
       context: ../backend
       dockerfile: Dockerfile
-    command: celery -A datatrust_sentinel.tasks worker -l info -c 4
+    command: >
+      sh -c "echo 'Worker stub — waiting for 4.3' && sleep infinity"
     environment:
-      DATABASE_URL: postgresql+psycopg://datatrust:datatrust_dev@postgres:5432/datatrust
-      REDIS_URL: redis://redis:6379/0
+      <<: *common-env
     depends_on:
-      postgres:
+      metadata-postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   beat:
     build:
       context: ../backend
       dockerfile: Dockerfile
-    command: celery -A datatrust_sentinel.tasks beat -l info
+    command: >
+      sh -c "echo 'Beat stub — waiting for 4.3' && sleep infinity"
     environment:
-      DATABASE_URL: postgresql+psycopg://datatrust:datatrust_dev@postgres:5432/datatrust
-      REDIS_URL: redis://redis:6379/0
+      <<: *common-env
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.1.0
+    ports:
+      - "${MLFLOW_PORT:-5000}:5000"
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg://${METADATA_DB_USER:-datatrust}:${METADATA_DB_PASSWORD:-datatrust_dev}@metadata-postgres:5432/${METADATA_DB_NAME:-datatrust}
+      MLFLOW_ARTIFACTS_DESTINATION: s3://mlflow-artifacts
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+    command: >
+      mlflow server
+        --host 0.0.0.0
+        --port 5000
+        --backend-store-uri postgresql+psycopg://${METADATA_DB_USER:-datatrust}:${METADATA_DB_PASSWORD:-datatrust_dev}@metadata-postgres:5432/${METADATA_DB_NAME:-datatrust}
+        --artifacts-destination s3://mlflow-artifacts
+    depends_on:
+      metadata-postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  minio:
+    image: minio/minio:latest
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  minio-init:
+    image: minio/mc
+    entrypoint: >
+      /bin/sh -c "
+        until mc alias set myminio http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD}; do
+          sleep 2
+        done
+        mc mb --ignore-existing myminio/datatrust-sources
+        mc mb --ignore-existing myminio/mlflow-artifacts
+        echo 'Buckets created successfully'
+      "
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    ports:
+      - "${MAILHOG_SMTP_PORT:-1025}:1025"
+      - "${MAILHOG_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8025/api/v2/messages?limit=1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    entrypoint: >
+      sh -c "
+        echo '<html><body><h1>DataTrust Sentinel</h1><p>Frontend stub — waiting for 4.11</p></body></html>' > /app/index.html &&
+        npx -y serve -s /app -l 3000
+      "
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ---------------------------------------------------------------------------
+  # Sources profile — simulated enterprise source databases
+  # ---------------------------------------------------------------------------
+
+  postgres-src:
+    image: postgres:17-alpine
+    profiles: ["sources"]
+    environment:
+      POSTGRES_DB: ${SRC_PG_DB:-enterprise_data}
+      POSTGRES_USER: ${SRC_PG_ADMIN_USER:-src_admin}
+      POSTGRES_PASSWORD: ${SRC_PG_ADMIN_PASSWORD:-src_admin_dev}
+    ports:
+      - "${SRC_PG_PORT:-5433}:5432"
+    volumes:
+      - src-pgdata:/var/lib/postgresql/data
+      - ./init-scripts/postgres-src-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SRC_PG_ADMIN_USER:-src_admin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  mysql-src:
+    image: mysql:8.4
+    profiles: ["sources"]
+    environment:
+      MYSQL_DATABASE: ${SRC_MYSQL_DB:-enterprise_data}
+      MYSQL_ROOT_PASSWORD: ${SRC_MYSQL_ROOT_PASSWORD:-root_dev}
+      MYSQL_USER: ${SRC_MYSQL_ADMIN_USER:-src_admin}
+      MYSQL_PASSWORD: ${SRC_MYSQL_ADMIN_PASSWORD:-src_admin_dev}
+    ports:
+      - "${SRC_MYSQL_PORT:-3306}:3306"
+    volumes:
+      - src-mysqldata:/var/lib/mysql
+      - ./init-scripts/mysql-src-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${SRC_MYSQL_ROOT_PASSWORD:-root_dev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # ---------------------------------------------------------------------------
+  # Observability profile — metrics, traces, dashboards
+  # ---------------------------------------------------------------------------
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    profiles: ["observability"]
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "${OTEL_HTTP_PORT:-4318}:4318"
+    volumes:
+      - ./otel/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:13133/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["observability"]
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["observability"]
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin_dev}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ---------------------------------------------------------------------------
+  # Auth profile — identity & access management
+  # ---------------------------------------------------------------------------
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    profiles: ["auth"]
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://metadata-postgres:5432/${METADATA_DB_NAME:-datatrust}
+      KC_DB_USERNAME: ${METADATA_DB_USER:-datatrust}
+      KC_DB_PASSWORD: ${METADATA_DB_PASSWORD:-datatrust_dev}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin_dev}
+    command: >
+      start-dev --import-realm
+    volumes:
+      - ./keycloak/datatrust-realm.json:/opt/keycloak/data/import/datatrust-realm.json:ro
+    depends_on:
+      metadata-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200\\|UP'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
 
 volumes:
-  pgdata:
+  metadata-pgdata:
+  redis-data:
+  minio-data:
+  src-pgdata:
+  src-mysqldata:
+  prometheus-data:
+  grafana-data:
